@@ -190,6 +190,7 @@ class GroqClient:
             raise GroqTimeoutError() from exc
         except httpx.ConnectError as exc:
             raise GroqUnavailableError() from exc
+        _log_provider_failure(response)
         if response.status_code in {408, 504}:
             raise GroqTimeoutError()
         if response.status_code in {429, 500, 502, 503}:

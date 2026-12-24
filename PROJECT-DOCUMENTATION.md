@@ -451,7 +451,7 @@ Scores in `[0.10, 0.25)` are reported as inconclusive. Positive threshold is the
 
 Multipart fields:
 
-- `file`: PDF, JPEG, PNG, or WebP
+- `file`: PDF only
 - `conversation_id`: optional
 
 PDF behavior:
@@ -461,9 +461,7 @@ PDF behavior:
 
 Image behavior:
 
-- Uses local Tesseract if available.
-- If Tesseract is unavailable, falls back to Groq image OCR.
-- Malformed images return 422 `DOCUMENT_UNREADABLE`.
+- Images, including ones renamed to `.pdf`, return 415 `UNSUPPORTED_MEDIA_TYPE`.
 
 The response includes extracted text and source metadata. Metadata includes filename, content type, size, page count, and `pdf_text` or `ocr`.
 

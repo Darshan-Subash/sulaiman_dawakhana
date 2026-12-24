@@ -52,13 +52,13 @@ class UploadedReportTests(unittest.IsolatedAsyncioTestCase):
 
     async def upload(self, data=None) -> httpx.Response:
         with patch(
-            "backend.documents.DocumentExtractionService.extract_image",
+            "backend.documents.DocumentExtractionService.extract_pdf",
             return_value=EXTRACTED,
         ):
             return await self.request(
                 "POST",
                 "/api/v1/documents/extract",
-                files={"file": ("report.png", b"image", "image/png")},
+                files={"file": ("report.pdf", b"%PDF-", "application/pdf")},
                 data=data if data is not None else {"conversation_id": "conv_1"},
             )
 
@@ -76,8 +76,8 @@ class UploadedReportTests(unittest.IsolatedAsyncioTestCase):
             {
                 "file_id": response.json()["data"]["document_id"],
                 "conversation_id": "conv_1",
-                "filename": "report.png",
-                "content_type": "image/png",
+                "filename": "report.pdf",
+                "content_type": "application/pdf",
                 "file_size": 5,
                 "storage_type": "temporary",
                 "storage_reference": None,
@@ -112,7 +112,7 @@ class UploadedReportTests(unittest.IsolatedAsyncioTestCase):
         message = self.database["messages"].insert_one.await_args.args[0]
         self.assertEqual(message["conversation_id"], "conv_1")
         self.assertEqual(message["role"], "assistant")
-        self.assertIn("report.png", message["content"])
+        self.assertIn("report.pdf", message["content"])
         self.assertIn("Hemoglobin 12.5 g/dL", message["content"])
 
     async def test_upload_before_any_message_starts_a_conversation(self) -> None:

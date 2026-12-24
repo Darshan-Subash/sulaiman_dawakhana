@@ -25,10 +25,29 @@ IMAGE_UPLOAD = UploadRule(
 )
 
 DOCUMENT_UPLOAD = UploadRule(
-    accepted_types=IMAGE_TYPES | {"application/pdf"},
-    unsupported_message="Only PDF, JPEG, PNG, and WebP documents are supported.",
+    accepted_types=frozenset({"application/pdf"}),
+    unsupported_message="Only PDF test reports are supported.",
     too_large_message="The uploaded document exceeds the maximum allowed size.",
 )
+
+IMAGE_AS_REPORT_MESSAGE = (
+    "Images are not accepted as a test report. Please upload the report as a PDF. "
+    "For a chest X-ray, use the Add image button."
+)
+
+
+def _is_image_data(data: bytes) -> bool:
+    """True for JPEG, PNG or WebP bytes, whatever the file is called."""
+    return data.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")) or (
+        data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    )
+
+
+def image_as_report_error(content_type: str | None, data: bytes = b"") -> UploadError | None:
+    """Reject an image sent as a test report, even one renamed to .pdf."""
+    if (content_type or "").lower().startswith("image/") or _is_image_data(data):
+        return 415, "UNSUPPORTED_MEDIA_TYPE", IMAGE_AS_REPORT_MESSAGE
+    return None
 
 
 def unsupported_type_error(rule: UploadRule, content_type: str | None) -> UploadError | None:

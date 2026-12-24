@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api as apiClient, ApiClientError, isMockApi } from "@/services";
@@ -42,6 +42,8 @@ const inactiveScreening: CovidScreeningState = {
 export function ChatWorkspace({ conversationId: initialConversationId }: { conversationId?: string }) {
   const router = useRouter();
   const [conversationId, setConversationId] = useState(initialConversationId);
+  // Kept in display order. New messages are appended, never re-sorted by time: the user's
+  // message has the browser's clock and the reply the server's, and the two can differ.
   const [messages, setMessages] = useState<ChatMessage[]>(initialConversationId ? [] : [welcomeMessage]);
   const [predictions, setPredictions] = useState<PredictionResult[]>([]);
   const [screening, setScreening] = useState<CovidScreeningState>(inactiveScreening);
@@ -55,7 +57,11 @@ export function ChatWorkspace({ conversationId: initialConversationId }: { conve
   const answering = predictions.at(-1)?.assessment?.level === "questions";
 
   const showConversation = useCallback((conversation: Conversation) => {
-    setMessages(conversation.messages);
+    // Saved messages all carry the server's clock, so their times can be compared. Older
+    // messages may share a time with their reply; then the user's question goes first.
+    setMessages([...conversation.messages].sort((a, b) =>
+      a.created_at.localeCompare(b.created_at)
+      || Number(a.role !== "user") - Number(b.role !== "user")));
     setScreening(conversation.covid_symptom_screening ?? inactiveScreening);
     // The service may list results newest first; keep the newest last, as new uploads are appended.
     setPredictions([...(conversation.predictions ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at)));
@@ -69,11 +75,6 @@ export function ChatWorkspace({ conversationId: initialConversationId }: { conve
       // The reply or result is already on screen; the next load catches up.
     }
   }, [showConversation]);
-
-  const sortedMessages = useMemo(
-    () => [...messages].sort((a, b) => a.created_at.localeCompare(b.created_at)),
-    [messages],
-  );
 
   useEffect(() => {
     if (!initialConversationId) return;
@@ -134,7 +135,11 @@ export function ChatWorkspace({ conversationId: initialConversationId }: { conve
       const result = await apiClient.startCovidSymptomScreening(conversationId);
       setConversationId(result.conversation_id);
       setScreening(result.screening);
-      setMessages((current) => [...current, result.assistant_message]);
+      // Resuming a screen returns its last question again; show it once, as the newest message.
+      setMessages((current) => [
+        ...current.filter((item) => item.message_id !== result.assistant_message.message_id),
+        result.assistant_message,
+      ]);
       if (!initialConversationId) router.replace(`/chat/${encodeURIComponent(result.conversation_id)}`);
     } catch (cause: unknown) {
       setError(describeError(cause, "The symptom screen could not be started."));
@@ -229,7 +234,7 @@ export function ChatWorkspace({ conversationId: initialConversationId }: { conve
             <span className="assistant-avatar" aria-hidden="true">✳</span>
             <div><strong>COVID-19 information agent</strong><small>Replies may take a moment</small></div>
           </div>
-          <MessageList messages={sortedMessages} loading={loadingHistory} />
+          <MessageList messages={messages} loading={loadingHistory} />
           {!loadingHistory && (
             <section className="screening-control" aria-labelledby="screening-title">
               <h2 id="screening-title">COVID symptom screen</h2>

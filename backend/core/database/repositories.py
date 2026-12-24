@@ -1,23 +1,43 @@
 """MongoDB repository skeletons for application collections."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
 from pymongo import ReturnDocument
 
 from backend.core.database.schema import COLLECTED_VALUE_FIELDS
+from backend.shared.preprocessing.text_preprocessing import MIN_VALUES_FOR_PREDICTION
 
 
-def _all_collected_values_present() -> dict[str, Any]:
+def _to_millisecond(value: datetime) -> datetime:
+    """Cut a time to what MongoDB stores, as an aware UTC time."""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.replace(microsecond=value.microsecond // 1000 * 1000)
+
+
+def _enough_collected_values_present() -> dict[str, Any]:
+    """True once enough values are known to run the model; the rest may stay missing."""
     return {
-        "$and": [
+        "$gte": [
             {
-                "$ne": [
-                    {"$ifNull": [f"$collected_values.{name}", None]},
-                    None,
+                "$add": [
+                    {
+                        "$cond": [
+                            {
+                                "$ne": [
+                                    {"$ifNull": [f"$collected_values.{name}", None]},
+                                    None,
+                                ]
+                            },
+                            1,
+                            0,
+                        ]
+                    }
+                    for name in COLLECTED_VALUE_FIELDS
                 ]
-            }
-            for name in COLLECTED_VALUE_FIELDS
+            },
+            MIN_VALUES_FOR_PREDICTION,
         ]
     }
 
@@ -126,7 +146,7 @@ class ConversationRepository(MongoRepository):
                 "$set": {
                     "collected_values.confirmation_status": {
                         "$cond": [
-                            _all_collected_values_present(),
+                            _enough_collected_values_present(),
                             "awaiting_confirmation",
                             "collecting",
                         ]
@@ -174,7 +194,7 @@ class ConversationRepository(MongoRepository):
                     "$set": {
                         "collected_values.confirmation_status": {
                             "$cond": [
-                                _all_collected_values_present(),
+                                _enough_collected_values_present(),
                                 "awaiting_confirmation",
                                 "collecting",
                             ]
@@ -208,12 +228,38 @@ class MessageRepository(MongoRepository):
     def __init__(self, database: Any) -> None:
         super().__init__(database, "messages")
 
+    async def insert(self, document: dict[str, Any]) -> dict[str, Any]:
+        """Save a message strictly after the conversation's last one.
+
+        MongoDB keeps times to the millisecond, so a question and its reply saved
+        moments apart can share a time and then load in either order. Each message
+        is therefore given a time at least 1 ms after the previous message. The
+        document's created_at is updated in place, so callers can return it.
+        """
+        created_at = document.get("created_at")
+        if isinstance(created_at, datetime):
+            created_at = _to_millisecond(created_at)
+            last = self.collection.find_one(
+                {"conversation_id": document.get("conversation_id")},
+                sort=[("created_at", -1), ("_id", -1)],
+            )
+            if hasattr(last, "__await__"):
+                last = await last
+            last_at = last.get("created_at") if last else None
+            if isinstance(last_at, datetime):
+                last_at = _to_millisecond(last_at)
+                if created_at <= last_at:
+                    created_at = last_at + timedelta(milliseconds=1)
+            document["created_at"] = created_at
+        return await super().insert(document)
+
     async def list_for_conversation(
         self, conversation_id: str
     ) -> list[dict[str, Any]]:
+        # _id breaks ties for messages saved before times were kept distinct.
         cursor = self.collection.find(
             {"conversation_id": conversation_id}
-        ).sort("created_at", 1)
+        ).sort([("created_at", 1), ("_id", 1)])
         result = cursor.to_list(length=None)
         if hasattr(result, "__await__"):
             return await result

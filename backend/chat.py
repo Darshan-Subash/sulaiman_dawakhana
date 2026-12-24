@@ -12,6 +12,7 @@ from backend.core.database.repositories import (
 )
 from backend.shared.llm.groq_client import GroqClientError
 from backend.shared.llm.gemini_client import GeminiClientError
+from backend.guardrails.result_protection import missing_values_note
 from backend.guardrails.topic_control import TopicGuard
 from backend.schemas.chat import ChatMessageRequest
 from backend.modules.assessment.public import assess
@@ -154,6 +155,8 @@ async def get_conversation(conversation_id: str, http_request: Request):
             "confidence": item.get("confidence"),
             "guidance": item.get("guidance"),
             "assessment": assess(item),
+            "missing_fields": item.get("missing_fields") or [],
+            "missing_values_note": missing_values_note(item),
             "created_at": item["created_at"],
         }
         for item in predictions

@@ -63,6 +63,32 @@ class SettingsEnvFileTests(unittest.TestCase):
                 self.assertEqual(settings.gemini_api_key, "process-key")
                 self.assertEqual(settings.google_api_key, "process-key")
 
+    def test_groq_settings_in_env_file_beat_leftover_gemini_variables(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            env_file = Path(directory) / ".env"
+            env_file.write_text(
+                "GROQ_API_KEY=groq-key\nGROQ_MODEL=groq-model\nGROQ_TIMEOUT_MS=9000\n",
+                encoding="utf-8",
+            )
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "GEMINI_API_KEY": "leftover-key",
+                        "GOOGLE_API_KEY": "leftover-google-key",
+                        "GEMINI_MODEL": "leftover-model",
+                        "GEMINI_TIMEOUT_MS": "1",
+                    },
+                    clear=True,
+                ),
+                patch.object(settings_module, "BACKEND_ENV_FILE", env_file),
+            ):
+                settings = settings_module.get_settings()
+
+                self.assertEqual(settings.groq_api_key, "groq-key")
+                self.assertEqual(settings.groq_model, "groq-model")
+                self.assertEqual(settings.groq_timeout_ms, 9000)
+
     def test_reads_cors_origins_and_database_timeout_from_environment(self) -> None:
         with patch.dict(
             os.environ,
@@ -94,7 +120,9 @@ class SettingsEnvFileTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Invalid CORS origin"):
                 settings_module.get_settings()
 
-        with patch.dict(os.environ, {"GEMINI_TIMEOUT_MS": "0"}, clear=True):
+        with patch.dict(
+            os.environ, {"GEMINI_TIMEOUT_MS": "0"}, clear=True
+        ), patch.object(settings_module, "load_dotenv"):
             with self.assertRaisesRegex(ValueError, "GEMINI_TIMEOUT_MS"):
                 settings_module.get_settings()
 

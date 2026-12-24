@@ -35,26 +35,23 @@ class Settings:
 
 @lru_cache
 def get_settings() -> Settings:
-    process_groq_api_key = os.getenv("GROQ_API_KEY")
     process_gemini_api_key = os.getenv("GEMINI_API_KEY")
     process_google_api_key = os.getenv("GOOGLE_API_KEY")
-    process_groq_timeout = os.getenv("GROQ_TIMEOUT_MS")
     process_gemini_timeout = os.getenv("GEMINI_TIMEOUT_MS")
-    process_groq_model = os.getenv("GROQ_MODEL")
     process_gemini_model = os.getenv("GEMINI_MODEL")
     load_dotenv(dotenv_path=BACKEND_ENV_FILE, override=False)
+    # GROQ_* always wins, even from the file: a GEMINI_* or GOOGLE_* variable left
+    # in the terminal must not replace it, because Groq rejects those keys.
     api_key = (
-        process_gemini_api_key
-        or process_groq_api_key
+        os.getenv("GROQ_API_KEY")
+        or process_gemini_api_key
         or process_google_api_key
-        or os.getenv("GROQ_API_KEY")
         or os.getenv("GEMINI_API_KEY")
         or os.getenv("GOOGLE_API_KEY")
     )
     timeout_text = (
-        process_gemini_timeout
-        or process_groq_timeout
-        or os.getenv("GROQ_TIMEOUT_MS")
+        os.getenv("GROQ_TIMEOUT_MS")
+        or process_gemini_timeout
         or os.getenv("GEMINI_TIMEOUT_MS")
         or "20000"
     )
@@ -87,9 +84,8 @@ def get_settings() -> Settings:
     if groq_timeout_ms <= 0:
         raise ValueError("GROQ_TIMEOUT_MS or GEMINI_TIMEOUT_MS must be positive.")
     groq_model = (
-        process_gemini_model
-        or process_groq_model
-        or os.getenv("GROQ_MODEL")
+        os.getenv("GROQ_MODEL")
+        or process_gemini_model
         or os.getenv("GEMINI_MODEL")
         or "qwen/qwen3.8-27b"
     )

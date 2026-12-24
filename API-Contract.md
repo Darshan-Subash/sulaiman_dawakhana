@@ -306,11 +306,11 @@ Joint decision required: confirm whether deletion also removes associated messag
 
 **POST /api/v1/documents/extract**
 
-Purpose: accept a PDF or image test report and extract visible text without running the COVID-19 prediction models. PDFs with embedded text use PDF text extraction; scanned PDFs and images use OCR. This endpoint does not classify the report or create a prediction. File details and the extracted text, but not the file, are saved in `uploaded_test_reports`. The text is added to the conversation as an assistant message and given to Gemini with later questions. If no `conversation_id` is sent, a new conversation is started and its ID returned.
+Purpose: accept a PDF test report and extract visible text without running the COVID-19 prediction models. PDFs with embedded text use PDF text extraction; scanned PDFs use OCR. Images are rejected. This endpoint does not classify the report or create a prediction. File details and the extracted text, but not the file, are saved in `uploaded_test_reports`. The text is added to the conversation as an assistant message and given to Gemini with later questions. If no `conversation_id` is sent, a new conversation is started and its ID returned.
 
 | **Request property** | **Type** | **Required** | **Description** |
 |---|---|---|---|
-| file | File (multipart) | Yes | PDF, JPEG, PNG, or WebP test report. Maximum size: 15 MB by default. |
+| file | File (multipart) | Yes | PDF test report. Maximum size: 15 MB by default. |
 | conversation_id | string | No | Optional existing conversation reference for API correlation. |
 
 ```http
@@ -340,7 +340,7 @@ Content-Type: multipart/form-data
 | **Status** | **Code** | **Use** |
 |---|---|---|
 | 413 | `FILE_TOO_LARGE` | Document exceeds the configured maximum. |
-| 415 | `UNSUPPORTED_MEDIA_TYPE` | Content type is not PDF, JPEG, PNG, or WebP. |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | The file is an image (including one renamed to `.pdf`) or is not a PDF. |
 | 422 | `DOCUMENT_UNREADABLE` | The file is malformed or cannot be decoded. |
 | 503 | `AI_SERVICE_UNAVAILABLE` | OCR is unavailable because neither Tesseract nor configured Gemini OCR can process the file. |
 

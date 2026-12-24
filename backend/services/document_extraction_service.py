@@ -1,4 +1,4 @@
-"""Extract text from uploaded PDF and image documents."""
+"""Extract text from uploaded PDF documents."""
 
 from io import BytesIO
 from typing import Any
@@ -108,34 +108,6 @@ class DocumentExtractionService:
             "extracted_text": text,
             "source": {
                 "page_count": len(reader.pages),
-                "extraction_method": method,
-            },
-        }
-
-    def extract_image(
-        self,
-        data: bytes,
-        content_type: str,
-    ) -> dict[str, Any]:
-        import pytesseract
-
-        try:
-            image = Image.open(BytesIO(data))
-            image.verify()
-            image = Image.open(BytesIO(data)).convert("RGB")
-            text = pytesseract.image_to_string(image).strip()
-            method = "ocr"
-        except pytesseract.TesseractNotFoundError as exc:
-            text = self._groq_extract(data, content_type)
-            method = "ocr"
-        except Exception as exc:
-            if isinstance(exc, RuntimeError):
-                raise
-            raise ValueError("The uploaded image could not be decoded.") from exc
-        return {
-            "extracted_text": text,
-            "source": {
-                "page_count": 1,
                 "extraction_method": method,
             },
         }

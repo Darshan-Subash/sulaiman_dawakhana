@@ -60,6 +60,34 @@ describe("ChatWorkspace", () => {
     expect(screen.getByText("Hi! How can I help you today?")).toBeTruthy();
   });
 
+  it.each([
+    ["behind", "2020-01-01T00:00:00.000Z"],
+    ["ahead of", "2099-01-01T00:00:00.000Z"],
+  ])("shows each reply below its question when the server clock is %s the browser's", async (_label, serverTime) => {
+    let count = 0;
+    holder.api.sendMessage = async () => {
+      count += 1;
+      return {
+        conversation_id: "conv_1",
+        message_id: `reply_${count}`,
+        role: "assistant",
+        message: `Answer ${count}`,
+        created_at: serverTime,
+      };
+    };
+    render(<ChatWorkspace />);
+
+    await typeMessage("Question 1");
+    await screen.findByText("Answer 1");
+    await typeMessage("Question 2");
+    await screen.findByText("Answer 2");
+
+    const shown = within(screen.getByRole("log")).getAllByText(/^(Hi!|Question|Answer)/).map((item) => item.textContent);
+    expect(shown).toEqual([
+      "Hi! How can I help you today?", "Question 1", "Answer 1", "Question 2", "Answer 2",
+    ]);
+  });
+
   it("links a report uploaded first to the conversation used for the next question", async () => {
     const sendMessage = vi.spyOn(holder.api, "sendMessage");
     render(<ChatWorkspace />);
@@ -111,6 +139,24 @@ describe("ChatWorkspace", () => {
     expect(screen.getByRole("region", { name: "Model results" }).textContent)
       .toContain("Image model result");
     expect(screen.getByRole("heading", { name: "Ask a follow-up" })).toBeTruthy();
+  });
+
+  it("shows the user's question before a reply saved at the same time", async () => {
+    const at = "2026-12-23T17:10:00.000Z";
+    holder.api.getConversation = async () => ({
+      ...phase0Fixtures.conversation,
+      predictions: [],
+      messages: [
+        { message_id: "m_reply", role: "assistant", message: "Answer A", created_at: at },
+        { message_id: "m_question", role: "user", message: "Question A", created_at: at },
+      ],
+    });
+
+    render(<ChatWorkspace conversationId={phase0Fixtures.conversation.conversation_id} />);
+
+    await screen.findByText("Answer A");
+    const shown = within(screen.getByRole("log")).getAllByText(/^(Question|Answer) A$/).map((item) => item.textContent);
+    expect(shown).toEqual(["Question A", "Answer A"]);
   });
 
   it("shows a validation error and restores the unsent draft from the fixture", async () => {

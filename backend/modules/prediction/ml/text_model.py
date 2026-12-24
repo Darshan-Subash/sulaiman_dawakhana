@@ -35,6 +35,28 @@ class TextPredictionModel:
         with self._lock:
             return self._predict(features)
 
+    def important_features(self) -> set[str]:
+        """Features that weigh more than average in the trained model.
+
+        A missing value is filled with the training median, so leaving out one of
+        these makes the result noticeably less reliable. If the model does not
+        report importances, every feature is treated as important.
+        """
+        with self._lock:
+            self.load()
+            estimator = self.pipeline
+            if hasattr(estimator, "steps"):
+                estimator = estimator.steps[-1][1]
+            importances = getattr(estimator, "feature_importances_", None)
+            if importances is None or len(importances) != len(self.features):
+                return set(self.features)
+            average = 1 / len(self.features)
+            return {
+                name
+                for name, weight in zip(self.features, importances)
+                if float(weight) >= average
+            }
+
     def _predict(self, features: dict[str, Any]) -> tuple[str, float]:
         import pandas as pd
 
@@ -43,7 +65,9 @@ class TextPredictionModel:
         if missing:
             raise ValueError(f"Missing text model features: {', '.join(missing)}")
 
-        frame = pd.DataFrame([[features[name] for name in self.features]], columns=self.features)
+        # A value given as None was not available; the pipeline's imputer fills it in.
+        row = [float("nan") if features[name] is None else features[name] for name in self.features]
+        frame = pd.DataFrame([row], columns=self.features)
         predicted = int(self.pipeline.predict(frame)[0])
         label = "Positive" if predicted == 1 else "Negative"
 

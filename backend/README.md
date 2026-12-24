@@ -97,11 +97,11 @@ py -3.13 -m unittest discover -v
 
 ## Test-report OCR and document extraction
 
-The `POST /api/v1/documents/extract` endpoint accepts PDF, JPEG, PNG, and WebP
-documents up to 15 MB by default. PDFs with embedded text are extracted locally
+The `POST /api/v1/documents/extract` endpoint accepts PDF
+documents up to 15 MB by default. Images are rejected with an error message. PDFs with embedded text are extracted locally
 with `pypdf`.
 
-Image OCR and scanned-PDF OCR first use Tesseract when it is installed and
+Scanned-PDF OCR first uses Tesseract when it is installed and
 available in `PATH`. If Tesseract is unavailable (as on Render's Python
 runtime), configure `GROQ_API_KEY` to use Groq OCR with the vision-capable
 `GROQ_MODEL`. Scanned PDFs are read page by page, as images, for at most 5 pages. The OCR fallback must not

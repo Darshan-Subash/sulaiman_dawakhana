@@ -6,7 +6,10 @@ from unittest.mock import AsyncMock, patch
 
 from backend.core.settings import Settings, get_settings
 from backend.shared.llm.gemini_client import GeminiClientError, GeminiConfigurationError
-from backend.shared.preprocessing.text_preprocessing import TEXT_FEATURE_NAMES
+from backend.shared.preprocessing.text_preprocessing import (
+    TEXT_FEATURE_NAMES,
+    enough_values_to_predict,
+)
 from backend.services.agent_service import AgentService, CONFIRMATION_MARKER
 from backend.modules.assessment.public import FOLLOW_UP_QUESTIONS
 from backend.core.http.errors import PredictionNotFoundError
@@ -76,10 +79,7 @@ class FakeConversations:
         self.values.update(fields)
         self.values["confirmation_status"] = (
             "awaiting_confirmation"
-            if all(
-                name in self.values and self.values[name] is not None
-                for name in TEXT_FEATURE_NAMES
-            )
+            if enough_values_to_predict(self.values)
             else "collecting"
         )
         return dict(self.values)
@@ -93,10 +93,7 @@ class FakeConversations:
     async def reset_values(self, conversation_id):
         self.values["confirmation_status"] = (
             "awaiting_confirmation"
-            if all(
-                name in self.values and self.values[name] is not None
-                for name in TEXT_FEATURE_NAMES
-            )
+            if enough_values_to_predict(self.values)
             else "collecting"
         )
         return True
@@ -271,6 +268,195 @@ class AgentServiceTests(unittest.IsolatedAsyncioTestCase):
             "awaiting_confirmation",
         )
 
+    async def test_prediction_runs_without_missing_values_and_names_the_important_ones(self):
+        values = {**self.values, "confirmation_status": "awaiting_confirmation"}
+        del values["platelets"], values["mpv"]
+        self.conversations = FakeConversations(values)
+        self.messages = FakeMessages([{"role": "assistant", "content": CONFIRMATION_MARKER}])
+        stored_prediction = {
+            "prediction_id": "pred_1",
+            "conversation_id": "conv_1",
+            "prediction": "negative",
+            "confidence": 0.82,
+            "guidance": "Use a clinician's assessment.",
+            "missing_fields": ["platelets", "mpv"],
+            "important_missing_fields": ["platelets"],
+        }
+        self.predictions = FakePredictions(stored_prediction)
+        self.prediction_service.predict_text = AsyncMock(return_value=dict(stored_prediction))
+        service = self.make_service(
+            steps=[("confirm_values", {}), ("predict_text", {})],
+            reply="The recorded result is ready.",
+        )
+
+        response = await service.send_message("CONFIRM", "conv_1")
+
+        features = self.prediction_service.predict_text.await_args.kwargs["features"]
+        self.assertIsNone(features["platelets"])
+        self.assertIsNone(features["mpv"])
+        self.assertIn(
+            "If the platelets value is given, the accuracy can be higher, because "
+            "this value holds significance for the model.",
+            response["message"],
+        )
+        self.assertNotIn("mpv value", response["message"])
+        seen_by_ai = self.runner.turn["recorded_prediction"]
+        self.assertEqual(seen_by_ai["important_missing_fields"], ["platelets"])
+
+    async def test_lowercase_confirm_runs_the_model_even_if_the_ai_calls_no_tools(self):
+        values = {**self.values, "confirmation_status": "awaiting_confirmation"}
+        del values["mpv"]
+        self.conversations = FakeConversations(values)
+        self.messages = FakeMessages([{"role": "assistant", "content": CONFIRMATION_MARKER}])
+        stored_prediction = {
+            "prediction_id": "pred_1",
+            "conversation_id": "conv_1",
+            "prediction": "negative",
+            "confidence": 0.82,
+            "guidance": "Use a clinician's assessment.",
+            "missing_fields": ["mpv"],
+            "important_missing_fields": [],
+        }
+        self.predictions = FakePredictions(stored_prediction)
+        self.prediction_service.predict_text = AsyncMock(return_value=dict(stored_prediction))
+        service = self.make_service(reply="Here is what the model found.")
+
+        response = await service.send_message("confirm", "conv_1")
+
+        self.prediction_service.predict_text.assert_awaited_once()
+        self.assertIsNone(
+            self.prediction_service.predict_text.await_args.kwargs["features"]["mpv"]
+        )
+        self.assertIn("Recorded model result: negative", response["message"])
+        self.assertEqual(self.runner.turn["recorded_prediction"]["prediction_id"], "pred_1")
+
+    async def test_ai_cannot_confirm_again_after_the_app_ran_the_model(self):
+        self.conversations = FakeConversations(
+            {**self.values, "confirmation_status": "awaiting_confirmation"}
+        )
+        self.messages = FakeMessages([{"role": "assistant", "content": CONFIRMATION_MARKER}])
+        stored_prediction = {
+            "prediction_id": "pred_1",
+            "conversation_id": "conv_1",
+            "prediction": "negative",
+            "confidence": 0.82,
+            "guidance": "Use a clinician's assessment.",
+        }
+        self.predictions = FakePredictions(stored_prediction)
+        self.prediction_service.predict_text = AsyncMock(return_value=dict(stored_prediction))
+        service = self.make_service(steps=[("confirm_values", {}), ("predict_text", {})])
+
+        await service.send_message("CONFIRM", "conv_1")
+
+        self.assertFalse(self.runner.tool_results[0][1]["ok"])
+        self.prediction_service.predict_text.assert_awaited_once()
+        self.assertEqual(self.conversations.values["confirmation_status"], "awaiting_confirmation")
+
+    async def test_confirm_before_the_summary_was_shown_shows_it(self):
+        values = {**self.values, "confirmation_status": "awaiting_confirmation"}
+        del values["mpv"]
+        self.conversations = FakeConversations(values)
+        service = self.make_service(reply="Here are your values.")
+
+        response = await service.send_message("CONFIRM", "conv_1")
+
+        self.prediction_service.predict_text.assert_not_awaited()
+        self.assertIn(CONFIRMATION_MARKER, response["message"])
+        self.assertIn("Not given: mpv.", response["message"])
+
+    async def test_conversation_stuck_under_the_old_rule_can_be_confirmed(self):
+        values = {**self.values, "confirmation_status": "collecting"}
+        del values["mpv"]
+        self.conversations = FakeConversations(values)
+        service = self.make_service(reply="Here are your values.")
+
+        response = await service.send_message("CONFIRM", "conv_1")
+
+        self.assertEqual(self.conversations.values["confirmation_status"], "awaiting_confirmation")
+        self.assertIn(CONFIRMATION_MARKER, response["message"])
+
+    async def test_no_note_when_only_unimportant_values_are_missing(self):
+        values = {**self.values, "confirmation_status": "awaiting_confirmation"}
+        del values["mpv"]
+        self.conversations = FakeConversations(values)
+        self.messages = FakeMessages([{"role": "assistant", "content": CONFIRMATION_MARKER}])
+        stored_prediction = {
+            "prediction_id": "pred_1",
+            "conversation_id": "conv_1",
+            "prediction": "negative",
+            "confidence": 0.82,
+            "guidance": "Use a clinician's assessment.",
+            "missing_fields": ["mpv"],
+            "important_missing_fields": [],
+        }
+        self.predictions = FakePredictions(stored_prediction)
+        self.prediction_service.predict_text = AsyncMock(return_value=dict(stored_prediction))
+        service = self.make_service(
+            steps=[("confirm_values", {}), ("predict_text", {})],
+            reply="The recorded result is ready.",
+        )
+
+        response = await service.send_message("CONFIRM", "conv_1")
+
+        self.prediction_service.predict_text.assert_awaited_once()
+        self.assertNotIn("accuracy can be higher", response["message"])
+
+    async def test_summary_names_missing_values_once_enough_are_known(self):
+        partial = {name: 1.0 for name in TEXT_FEATURE_NAMES[:12]}
+        partial["sex"] = "female"
+        service = self.make_service(
+            steps=[("save_collected_values", {"values": partial})],
+            reply="Thanks, I saved those values.",
+        )
+
+        response = await service.send_message("Here are my values.", "conv_1")
+
+        self.assertIn(CONFIRMATION_MARKER, response["message"])
+        # basophils is calculated from leukocytes and basophilsP, so it is not missing.
+        self.assertIn(f"Not given: {', '.join(TEXT_FEATURE_NAMES[13:])}.", response["message"])
+
+    async def test_too_few_values_are_not_predicted(self):
+        few = {name: 1.0 for name in TEXT_FEATURE_NAMES[1:5]}
+        self.conversations = FakeConversations({**few, "confirmation_status": "confirmed"})
+        service = self.make_service(steps=[("predict_text", {})], reply="I need more values.")
+
+        await service.send_message("Run it.", "conv_1")
+
+        result = self.runner.tool_results[0][1]
+        self.assertFalse(result["ok"])
+        # A leftover "confirmed" status is reset first, so it is refused as unconfirmed.
+        self.assertEqual(self.conversations.values["confirmation_status"], "collecting")
+        self.prediction_service.predict_text.assert_not_awaited()
+
+    async def _assert_message_runs_the_model(self, message, status):
+        values = {**self.values, "confirmation_status": status}
+        del values["mpv"]
+        self.conversations = FakeConversations(values)
+        self.messages = FakeMessages([{"role": "assistant", "content": CONFIRMATION_MARKER}])
+        stored_prediction = {
+            "prediction_id": "pred_1",
+            "conversation_id": "conv_1",
+            "prediction": "negative",
+            "confidence": 0.82,
+            "guidance": "Use a clinician's assessment.",
+            "missing_fields": ["mpv"],
+            "important_missing_fields": [],
+        }
+        self.predictions = FakePredictions(stored_prediction)
+        self.prediction_service.predict_text = AsyncMock(return_value=dict(stored_prediction))
+        service = self.make_service(reply="Here is what the model found.")
+
+        response = await service.send_message(message, "conv_1")
+
+        self.prediction_service.predict_text.assert_awaited_once()
+        self.assertIn("Recorded model result: negative", response["message"])
+
+    async def test_saying_a_value_is_missing_runs_the_model_without_it(self):
+        await self._assert_message_runs_the_model("I do not have MPV", "awaiting_confirmation")
+
+    async def test_confirm_after_a_failed_run_left_status_confirmed_still_runs(self):
+        await self._assert_message_runs_the_model("CONFIRM", "confirmed")
+
     async def test_changed_value_after_confirmation_resets_status(self):
         self.conversations = FakeConversations(
             {**self.values, "confirmation_status": "confirmed"}
@@ -402,6 +588,114 @@ class AgentServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response["prediction_id"], "pred_1")
         self.prediction_service.predict_text.assert_awaited_once()
+
+    async def _confirm_once(self, history, message="CONFIRM", prediction_id=None):
+        """Send one confirmation and check the model ran without asking again."""
+        self.conversations = FakeConversations(
+            {**self.values, "confirmation_status": "awaiting_confirmation"}
+        )
+        self.messages = FakeMessages(history)
+        stored = {
+            "prediction_id": "pred_new",
+            "conversation_id": "conv_1",
+            "prediction": "negative",
+            "confidence": 0.82,
+            "guidance": "Use a clinician's assessment.",
+        }
+        old = {**stored, "prediction_id": "pred_old"}
+        self.predictions = FakePredictions(stored)
+        self.predictions.find_by_application_id = AsyncMock(
+            side_effect=lambda _, id_: dict(old if id_ == "pred_old" else stored)
+        )
+        self.prediction_service.predict_text = AsyncMock(return_value=dict(stored))
+        service = self.make_service(reply="Here is what the model found.")
+
+        response = await service.send_message(message, "conv_1", prediction_id)
+
+        self.prediction_service.predict_text.assert_awaited_once()
+        self.assertEqual(response["prediction_id"], "pred_new")
+        self.assertNotIn(CONFIRMATION_MARKER, response["message"])
+
+    async def test_one_confirm_is_enough_when_the_ai_asked_in_its_own_words(self):
+        self.conversations = FakeConversations(
+            {**self.values, "confirmation_status": "awaiting_confirmation"}
+        )
+        service = self.make_service(
+            reply="Your MPV is 10.5. Please reply CONFIRM to run the model."
+        )
+        first = await service.send_message("What next?", "conv_1")
+
+        self.assertTrue(first["message"].startswith("Your MPV is 10.5.\n\n"))
+        self.assertEqual(first["message"].count("CONFIRM"), 1)
+        await self._confirm_once([{"role": "assistant", "content": first["message"]}])
+
+    async def test_one_confirm_is_enough_in_a_chat_with_an_earlier_result(self):
+        turn = {"prediction_id": "pred_old", "message_type": "guidance"}
+        await self._confirm_once(
+            [
+                {"role": "user", "content": "CONFIRM", "prediction_id": None},
+                {**turn, "role": "assistant", "content": "Recorded model result: negative"},
+                {**turn, "role": "user", "content": "age is 44"},
+                {**turn, "role": "assistant", "content": CONFIRMATION_MARKER},
+                {**turn, "role": "user", "content": "What is MPV?"},
+                {**turn, "role": "assistant", "content": "Platelet size."},
+            ],
+            prediction_id="pred_old",
+        )
+
+    async def test_an_xray_result_does_not_cancel_the_summary(self):
+        await self._confirm_once(
+            [
+                {"role": "assistant", "content": CONFIRMATION_MARKER},
+                {
+                    "role": "assistant",
+                    "content": "Your X-ray result.",
+                    "message_type": "prediction",
+                    "prediction_id": "pred_old",
+                },
+            ],
+            prediction_id="pred_old",
+        )
+
+    async def test_plain_yes_to_the_summary_runs_the_model(self):
+        for message in ("yes", "Ok", "Yes, please."):
+            with self.subTest(message=message):
+                await self._confirm_once(
+                    [{"role": "assistant", "content": CONFIRMATION_MARKER}], message
+                )
+
+    async def test_yes_to_another_question_does_not_run_the_model(self):
+        self.conversations = FakeConversations(
+            {**self.values, "confirmation_status": "awaiting_confirmation"}
+        )
+        self.messages = FakeMessages(
+            [
+                {"role": "assistant", "content": CONFIRMATION_MARKER},
+                {"role": "assistant", "content": "Do you have a fever?"},
+            ]
+        )
+        await self.make_service().send_message("yes", "conv_1")
+        self.prediction_service.predict_text.assert_not_awaited()
+
+    async def test_a_used_summary_does_not_run_the_model_again(self):
+        self.conversations = FakeConversations(
+            {**self.values, "confirmation_status": "awaiting_confirmation"}
+        )
+        self.messages = FakeMessages(
+            [
+                {"role": "assistant", "content": CONFIRMATION_MARKER},
+                {"role": "user", "content": "CONFIRM", "prediction_id": None},
+                {
+                    "role": "assistant",
+                    "content": "Not certain. Do you have a fever?",
+                    "message_type": "guidance",
+                    "prediction_id": "pred_1",
+                },
+            ]
+        )
+        response = await self.make_service().send_message("CONFIRM", "conv_1")
+        self.prediction_service.predict_text.assert_not_awaited()
+        self.assertIn(CONFIRMATION_MARKER, response["message"])
 
     async def test_confirmation_summary_not_repeated_when_values_unchanged(self):
         self.conversations = FakeConversations(
@@ -566,11 +860,12 @@ class AgentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.prediction_service.predict_text = AsyncMock(
             return_value={"prediction_id": "pred_1"}
         )
-        service = self.make_service(steps=[("confirm_values", {}), ("predict_text", {})])
+        service = self.make_service()
 
         await service.send_message("CONFIRM", "conv_1")
 
-        seen_by_gemini = self.runner.tool_results[1][1]["recorded_prediction"]
+        # The app runs the model on CONFIRM and hands the AI the result with the message.
+        seen_by_gemini = self.runner.turn["recorded_prediction"]
         self.assertEqual(seen_by_gemini["prediction"], "We need a bit more information")
         self.assertNotIn("raw guidance", json.dumps(seen_by_gemini))
 

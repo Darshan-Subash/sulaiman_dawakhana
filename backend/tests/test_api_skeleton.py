@@ -83,27 +83,26 @@ class APISkeletonTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["source"]["page_count"], 1)
         self.assertIn("Hemoglobin 12.5", body["extracted_text"])
 
-    async def test_image_document_extraction_returns_ocr_text(self) -> None:
-        with patch(
-            "backend.documents.DocumentExtractionService.extract_image",
-            return_value={
-                "extracted_text": "Hemoglobin 12.5 g/dL",
-                "source": {"page_count": 1, "extraction_method": "ocr"},
-            },
-        ):
-            async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=app),
-                base_url="http://test",
-            ) as client:
-                response = await client.post(
-                    "/api/v1/documents/extract",
-                    files={"file": ("report.png", b"png bytes", "image/png")},
-                )
-
-        self.assertEqual(response.status_code, 200)
-        body = response.json()["data"]
-        self.assertEqual(body["extracted_text"], "Hemoglobin 12.5 g/dL")
-        self.assertEqual(body["source"]["extraction_method"], "ocr")
+    async def test_an_image_is_rejected_as_a_test_report(self) -> None:
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 20
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            for name, data, content_type in (
+                ("report.png", png, "image/png"),
+                ("photo.heic", b"heic", "image/heic"),
+                ("renamed.pdf", png, "application/pdf"),
+                ("renamed.pdf", b"\xff\xd8\xff\xe0", "application/pdf"),
+            ):
+                with self.subTest(name=name, content_type=content_type):
+                    response = await client.post(
+                        "/api/v1/documents/extract",
+                        files={"file": (name, data, content_type)},
+                    )
+                    self.assertEqual(response.status_code, 415)
+                    self.assertIn(
+                        "Images are not accepted", response.json()["error"]["message"]
+                    )
 
     async def test_health_endpoint_uses_contract_envelope(self) -> None:
         async with httpx.AsyncClient(

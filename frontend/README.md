@@ -35,8 +35,8 @@ Run `npm test` for the service and component tests.
 
 ## Test-report extraction
 
-The chat UI includes a separate **Add test report** action. Supported formats
-are PDF, JPEG, PNG, and WebP, with a 15 MB default limit. The frontend sends
+The chat UI includes a separate **Add test report** action. Only PDF
+files are accepted, with a 15 MB default limit; images show an error. The frontend sends
 the file to `POST /api/v1/documents/extract` and displays extracted text for
 review. Document extraction is separate from image/text COVID-19 prediction;
 it does not create a model prediction or diagnosis.

@@ -7,8 +7,11 @@ from .limits import (
     MAX_PREDICTIONS_PER_REQUEST,
     MAX_TOOL_CALLS,
     RECENT_MESSAGE_LIMIT,
+    asks_to_confirm,
     is_confirmation_message,
+    says_yes_to_summary,
     summary_shown_since_last_result,
+    without_confirm_requests,
 )
 
 __all__ = [
@@ -18,6 +21,9 @@ __all__ = [
     "MAX_PREDICTIONS_PER_REQUEST",
     "MAX_TOOL_CALLS",
     "RECENT_MESSAGE_LIMIT",
+    "asks_to_confirm",
     "is_confirmation_message",
+    "says_yes_to_summary",
     "summary_shown_since_last_result",
+    "without_confirm_requests",
 ]

@@ -22,6 +22,9 @@ export function PredictionCard({ prediction }: { prediction: PredictionResult })
             </p>
           </>
         )}
+        {prediction.missing_values_note && (
+          <p className="medical-note missing-values-note">{prediction.missing_values_note}</p>
+        )}
       </article>
     );
   }
@@ -40,6 +43,9 @@ export function PredictionCard({ prediction }: { prediction: PredictionResult })
         <p><strong>Model confidence value:</strong> {prediction.confidence}</p>
       )}
       {prediction.guidance && <p>{prediction.guidance}</p>}
+      {prediction.missing_values_note && (
+        <p className="medical-note missing-values-note">{prediction.missing_values_note}</p>
+      )}
       {prediction.model_type === "text" && (
         <p className="medical-note">A negative result cannot rule out COVID-19. The prior evaluation missed about 40% of positive cases; those metrics have not been reproduced for this artifact.</p>
       )}

@@ -40,14 +40,18 @@ from backend.guardrails.agent_limits import (
     MAX_LLM_CALLS,
     MAX_TOOL_CALLS,
     RECENT_MESSAGE_LIMIT,
+    asks_to_confirm,
     is_confirmation_message,
+    says_yes_to_summary,
     summary_shown_since_last_result,
+    without_confirm_requests,
 )
 from backend.guardrails.context_limits import readable_reports, trimmed_history
 from backend.guardrails.output_checks import check_reply
 from backend.guardrails.prompt_rules import AGENT_INSTRUCTIONS
 from backend.guardrails.result_protection import (
     authoritative_result_line,
+    missing_values_note,
     explainable_result,
 )
 from backend.models.agent_tools import (
@@ -56,7 +60,12 @@ from backend.models.agent_tools import (
     create_agent_tools,
     groq_tool,
 )
-from backend.shared.preprocessing.text_preprocessing import TEXT_FEATURE_NAMES
+from backend.shared.preprocessing.text_preprocessing import (
+    TEXT_FEATURE_NAMES,
+    enough_values_to_predict,
+    given_fields,
+    missing_fields,
+)
 from backend.modules.assessment.public import announcement, ask_next, assess
 from backend.core.http.errors import PredictionNotFoundError
 from backend.modules.prediction.public import PredictionService
@@ -84,9 +93,16 @@ def _mentions_values(message: str) -> bool:
 
 
 def _confirmation_summary(values: dict[str, Any]) -> str:
-    summary = "; ".join(f"{name}: {values[name]}" for name in TEXT_FEATURE_NAMES)
+    summary = "; ".join(f"{name}: {values[name]}" for name in given_fields(values))
+    missing = missing_fields(values)
+    gaps = (
+        f"Not given: {', '.join(missing)}. You can send these first, or I can run "
+        "the prediction without them. "
+        if missing
+        else ""
+    )
     return (
-        f"Please review these collected values: {summary}. "
+        f"Please review these collected values: {summary}. {gaps}"
         f"{CONFIRMATION_MARKER}"
     )
 
@@ -367,6 +383,22 @@ class AgentService:
             raise GeminiMalformedResponseError()
         return "\n".join(final_text)
 
+    async def _confirm_and_predict(
+        self, context: AgentToolContext
+    ) -> dict[str, Any] | None:
+        """Run confirm_values then predict_text; the result as the AI may see it."""
+        tools = {
+            tool.__name__: tool
+            for tool in create_agent_tools(context, function_tool_factory=lambda f: f)
+        }
+        confirmed = await tools["confirm_values"]()
+        if not confirmed.get("ok"):
+            return None
+        predicted = await tools["predict_text"]()
+        if not predicted.get("ok"):
+            return None
+        return predicted["recorded_prediction"]
+
     async def send_message(
         self,
         message: str,
@@ -394,6 +426,17 @@ class AgentService:
         initial_values = await self.conversations.get_collected_values(
             conversation_id
         )
+        if initial_values.get("confirmation_status") == "confirmed" or (
+            initial_values.get("confirmation_status") == "collecting"
+            and enough_values_to_predict(initial_values)
+        ):
+            # "collecting" with enough values was saved when every value was
+            # required; "confirmed" is left over from a run that failed after
+            # confirming. Either would refuse every CONFIRM: recompute it.
+            await self.conversations.reset_confirmation(conversation_id)
+            initial_values = await self.conversations.get_collected_values(
+                conversation_id
+            )
         initial_status = initial_values.get("confirmation_status")
         summary_shown = summary_shown_since_last_result(history)
 
@@ -405,9 +448,23 @@ class AgentService:
             initial_confirmation_status=initial_status,
             confirmation_summary_shown_at_start=summary_shown,
             current_values=initial_values,
-            user_confirmed_in_message=is_confirmation_message(message),
+            user_confirmed_in_message=(
+                is_confirmation_message(message)
+                or says_yes_to_summary(message, history)
+            ),
             tool_call_limit=MAX_TOOL_CALLS,
         )
+        if (
+            tool_context.user_confirmed_in_message
+            and initial_status == "awaiting_confirmation"
+            and summary_shown
+            and enough_values_to_predict(initial_values)
+        ):
+            # The user confirmed the values they were shown: confirm and run the
+            # model here, so the result never depends on the AI calling the tools.
+            result = await self._confirm_and_predict(tool_context)
+            if result is not None:
+                recorded_prediction = result
         try:
             reply = await self._run_agent(
                 message,
@@ -440,19 +497,29 @@ class AgentService:
                 authoritative_line = authoritative_result_line(new_result)
             if authoritative_line not in reply:
                 reply = f"{reply}\n\n{authoritative_line}"
+            note = missing_values_note(new_result)
+            if note and note not in reply:
+                reply = f"{reply}\n\n{note}"
         elif (
-            tool_context.changed_value_fields
+            # Values changed, or CONFIRM was sent or asked for before the summary was
+            # shown: show it, so that the user's next CONFIRM runs the model.
+            (
+                tool_context.changed_value_fields
+                or (
+                    not summary_shown
+                    and (
+                        tool_context.user_confirmed_in_message
+                        or asks_to_confirm(reply)
+                    )
+                )
+            )
             and tool_context.current_values.get("confirmation_status")
             == "awaiting_confirmation"
-            and not any(
-                name not in tool_context.current_values
-                or tool_context.current_values[name] is None
-                for name in TEXT_FEATURE_NAMES
-            )
+            and enough_values_to_predict(tool_context.current_values)
         ):
             summary = _confirmation_summary(tool_context.current_values)
             if summary not in reply:
-                reply = f"{reply}\n\n{summary}"
+                reply = f"{without_confirm_requests(reply)}\n\n{summary}".strip()
 
         user_created_at = utc_now()
         await self.messages.insert(
@@ -471,7 +538,7 @@ class AgentService:
         assistant_prediction_id = (
             new_result["prediction_id"] if new_result else prediction_id
         )
-        await self.messages.insert(
+        saved = await self.messages.insert(
             {
                 "message_id": assistant_message_id,
                 "conversation_id": conversation_id,
@@ -482,6 +549,9 @@ class AgentService:
                 "created_at": created_at,
             }
         )
+        # The store may move the time to keep the reply after the question.
+        if isinstance(saved, dict) and saved.get("created_at"):
+            created_at = saved["created_at"]
         await self.conversations.touch(conversation_id, created_at)
         return {
             "conversation_id": conversation_id,

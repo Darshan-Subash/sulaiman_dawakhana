@@ -25,7 +25,7 @@ type MockOptions = {
 const ACCEPTED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 /** Mirrors the backend's default MAX_IMAGE_SIZE_BYTES. */
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-const ACCEPTED_DOCUMENT_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
+const ACCEPTED_DOCUMENT_TYPES = ["application/pdf"];
 const MAX_DOCUMENT_BYTES = 15 * 1024 * 1024;
 const SCREENING_QUESTIONS = [
   "In the last 10 days, have you had a cough?",
@@ -267,7 +267,7 @@ export function createMockApiClient({ latencyMs = 400 }: MockOptions = {}): ApiC
     async extractDocument(file, conversationId) {
       await delay();
       if (!ACCEPTED_DOCUMENT_TYPES.includes(file.type)) {
-        fail(415, "UNSUPPORTED_MEDIA_TYPE", "Only PDF, JPEG, PNG, and WebP documents are supported.");
+        fail(415, "UNSUPPORTED_MEDIA_TYPE", "Only PDF test reports are supported.");
       }
       if (file.size > MAX_DOCUMENT_BYTES) {
         fail(413, "FILE_TOO_LARGE", "The uploaded document exceeds the maximum allowed size.");

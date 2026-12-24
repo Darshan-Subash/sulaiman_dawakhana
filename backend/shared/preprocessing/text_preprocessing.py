@@ -12,6 +12,23 @@ TEXT_FEATURE_NAMES = [
     "hematocritP", "platelets", "mpv",
 ]
 
+# The chat may run the model once at least this many of the 22 values are known.
+# The model fills a missing value with its training median, so too many gaps
+# would make the result mostly guesswork.
+MIN_VALUES_FOR_PREDICTION = 11
+
+
+def given_fields(values: dict[str, Any]) -> list[str]:
+    return [name for name in TEXT_FEATURE_NAMES if values.get(name) is not None]
+
+
+def missing_fields(values: dict[str, Any]) -> list[str]:
+    return [name for name in TEXT_FEATURE_NAMES if values.get(name) is None]
+
+
+def enough_values_to_predict(values: dict[str, Any]) -> bool:
+    return len(given_fields(values)) >= MIN_VALUES_FOR_PREDICTION
+
 
 # Each absolute count with the percentage it can be calculated from.
 ABSOLUTE_COUNT_SOURCES = {
@@ -80,7 +97,10 @@ def preprocess_text(text: str | None = None, **features: Any) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for name in TEXT_FEATURE_NAMES:
         value = values[name]
-        if name == "sex":
+        if value is None:
+            # Not available; the model's imputer fills it in.
+            result[name] = None
+        elif name == "sex":
             if isinstance(value, str):
                 normalized = value.strip().lower()
                 if normalized in {"male", "m", "1", "true"}:

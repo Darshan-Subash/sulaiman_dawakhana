@@ -2,12 +2,12 @@
 
 import { useRef, useState } from "react";
 
-const ACCEPTED_DOCUMENT_TYPES = [
-  "application/pdf",
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-];
+const REPORT_TYPE = "application/pdf";
+/** Images stay selectable so that choosing one explains why it is refused. */
+const SELECTABLE_TYPES = `${REPORT_TYPE},image/*`;
+const IMAGE_ISSUE =
+  "Images are not accepted as a test report. Please upload the report as a PDF. " +
+  "For a chest X-ray, use the Add image button.";
 const MAX_DOCUMENT_BYTES = 15 * 1024 * 1024;
 
 export function DocumentUpload({
@@ -24,8 +24,12 @@ export function DocumentUpload({
   async function selectFile(file?: File) {
     setIssue("");
     if (!file) return;
-    if (!ACCEPTED_DOCUMENT_TYPES.includes(file.type)) {
-      setIssue("Choose a PDF, JPEG, PNG or WebP test report.");
+    if (file.type.startsWith("image/")) {
+      setIssue(IMAGE_ISSUE);
+      return;
+    }
+    if (file.type !== REPORT_TYPE) {
+      setIssue("Choose a PDF test report.");
       return;
     }
     if (file.size > MAX_DOCUMENT_BYTES) {
@@ -41,7 +45,7 @@ export function DocumentUpload({
       <input
         ref={inputRef}
         type="file"
-        accept={ACCEPTED_DOCUMENT_TYPES.join(",")}
+        accept={SELECTABLE_TYPES}
         aria-label="Choose a test report"
         disabled={disabled}
         onChange={(event) => {
@@ -54,7 +58,7 @@ export function DocumentUpload({
       </button>
       {issue
         ? <span className="upload-issue" role="alert">{issue}</span>
-        : <span>{fileName || "PDF, JPEG, PNG or WebP"}</span>}
+        : <span>{fileName || "PDF only"}</span>}
     </div>
   );
 }

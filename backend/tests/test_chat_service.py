@@ -320,7 +320,8 @@ class GeminiSettingsTests(unittest.TestCase):
                     "GEMINI_MODEL": "unit-test-model",
                     "GEMINI_TIMEOUT_MS": "7500",
                 },
-            ):
+                clear=True,
+            ), patch("backend.core.settings.load_dotenv"):
                 settings = get_settings()
         finally:
             get_settings.cache_clear()

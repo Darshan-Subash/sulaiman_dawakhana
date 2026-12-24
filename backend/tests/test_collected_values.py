@@ -7,6 +7,7 @@ from pymongo import ReturnDocument
 
 from backend.core.database.repositories import ConversationRepository
 from backend.core.database.schema import COLLECTED_VALUE_FIELDS
+from backend.shared.preprocessing.text_preprocessing import MIN_VALUES_FOR_PREDICTION
 
 
 class ConversationCollectedValuesTests(unittest.IsolatedAsyncioTestCase):
@@ -68,10 +69,9 @@ class ConversationCollectedValuesTests(unittest.IsolatedAsyncioTestCase):
             status_expression["$cond"][1:],
             ["awaiting_confirmation", "collecting"],
         )
-        self.assertEqual(
-            len(status_expression["$cond"][0]["$and"]),
-            len(COLLECTED_VALUE_FIELDS),
-        )
+        counted, minimum = status_expression["$cond"][0]["$gte"]
+        self.assertEqual(len(counted["$add"]), len(COLLECTED_VALUE_FIELDS))
+        self.assertEqual(minimum, MIN_VALUES_FOR_PREDICTION)
         self.assertIn(
             "$collected_values.sex",
             str(status_expression["$cond"][0]),
@@ -147,10 +147,9 @@ class ConversationCollectedValuesTests(unittest.IsolatedAsyncioTestCase):
             status_expression["$cond"][1:],
             ["awaiting_confirmation", "collecting"],
         )
-        self.assertEqual(
-            len(status_expression["$cond"][0]["$and"]),
-            len(COLLECTED_VALUE_FIELDS),
-        )
+        counted, minimum = status_expression["$cond"][0]["$gte"]
+        self.assertEqual(len(counted["$add"]), len(COLLECTED_VALUE_FIELDS))
+        self.assertEqual(minimum, MIN_VALUES_FOR_PREDICTION)
         self.assertIsInstance(update_set["updated_at"], datetime)
 
     async def test_merge_rejects_non_feature_fields_without_writing(self) -> None:

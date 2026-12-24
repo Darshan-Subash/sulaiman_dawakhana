@@ -11,6 +11,7 @@ from backend.core import get_settings
 from backend.shared.llm.groq_client import GroqClientError
 from backend.guardrails.input_validation import (
     DOCUMENT_UPLOAD,
+    image_as_report_error,
     too_large_error,
     unsupported_type_error,
 )
@@ -28,12 +29,17 @@ async def extract_document(
     conversation_id: str | None = Form(default=None),
     http_request: Request = None,
 ):
+    if error := image_as_report_error(file.content_type):
+        return api_error(*error)
     if error := unsupported_type_error(DOCUMENT_UPLOAD, file.content_type):
         return api_error(*error)
 
     max_bytes = get_settings().max_document_size_bytes
     data = await file.read(max_bytes + 1)
     if error := too_large_error(DOCUMENT_UPLOAD, len(data), max_bytes):
+        return api_error(*error)
+
+    if error := image_as_report_error(file.content_type, data):
         return api_error(*error)
 
     filename = PurePath(file.filename or "document").name
@@ -44,12 +50,7 @@ async def extract_document(
             groq_model=settings.groq_model,
             timeout_ms=settings.groq_timeout_ms,
         )
-        if file.content_type == "application/pdf":
-            extracted = await asyncio.to_thread(service.extract_pdf, data)
-        else:
-            extracted = await asyncio.to_thread(
-                service.extract_image, data, file.content_type or ""
-            )
+        extracted = await asyncio.to_thread(service.extract_pdf, data)
     except GroqClientError as exc:
         return api_error(exc.status_code, exc.api_code, exc.public_message)
     except RuntimeError as exc:

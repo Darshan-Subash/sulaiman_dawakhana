@@ -47,6 +47,10 @@ export type PredictionResult = {
   confidence?: number | null;
   guidance?: string | null;
   assessment?: Assessment;
+  /** Blood values the text model ran without; it fills each with its training median. */
+  missing_fields?: string[];
+  /** Set when a missing value matters to the model, saying the result could be more accurate with it. */
+  missing_values_note?: string | null;
   created_at: string;
 };
 

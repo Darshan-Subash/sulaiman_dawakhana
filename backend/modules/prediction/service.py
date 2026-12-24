@@ -19,7 +19,10 @@ from backend.models.covid_symptom_model import (
 )
 from backend.modules.prediction.ml.model_router import AIModelRouter
 from backend.shared.preprocessing.image_preprocessing import preprocess_image
-from backend.shared.preprocessing.text_preprocessing import preprocess_text
+from backend.shared.preprocessing.text_preprocessing import (
+    missing_fields,
+    preprocess_text,
+)
 from backend.modules.assessment.public import announcement, ask_next, assess
 
 
@@ -70,10 +73,15 @@ class PredictionService:
         prediction: str,
         confidence: float | None,
         announce: bool,
+        extra: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         prediction_id = f"pred_{uuid4().hex}"
         created_at = utc_now()
-        outcome: dict[str, Any] = {"prediction": prediction, "confidence": confidence}
+        outcome: dict[str, Any] = {
+            "prediction": prediction,
+            "confidence": confidence,
+            **(extra or {}),
+        }
         assessment = assess({**outcome, "model_type": model_type})
         guidance = assessment["message"]
         if announce and assessment["level"] == "questions":
@@ -88,6 +96,7 @@ class PredictionService:
             "guidance": guidance,
             "assessment": assessment,
             "created_at": created_at,
+            **(extra or {}),
         }
         if self.predictions is not None:
             await self.predictions.insert(
@@ -125,12 +134,21 @@ class PredictionService:
         conversation_id = await self._ensure_conversation(conversation_id)
         processed = preprocess_text(text=text, **(features or {}))
         prediction, confidence = await asyncio.to_thread(self.router.predict_text, processed)
+        extra: dict[str, Any] = {}
+        missing = missing_fields(processed)
+        if missing:
+            important = await asyncio.to_thread(self.router.important_text_features)
+            extra = {
+                "missing_fields": missing,
+                "important_missing_fields": [name for name in missing if name in important],
+            }
         result = await self._persist_prediction(
             conversation_id,
             "text",
             prediction,
             confidence,
             announce,
+            extra,
         )
         return result
 

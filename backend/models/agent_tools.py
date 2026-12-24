@@ -22,7 +22,9 @@ from backend.guardrails.agent_limits import (
 )
 from backend.guardrails.result_protection import explainable_result
 from backend.shared.preprocessing.text_preprocessing import (
+    MIN_VALUES_FOR_PREDICTION,
     TEXT_FEATURE_NAMES,
+    enough_values_to_predict,
     calculate_absolute_counts,
     preprocess_text,
 )
@@ -140,6 +142,8 @@ def _public_prediction(prediction: dict[str, Any]) -> dict[str, Any]:
         "prediction": prediction["prediction"],
         "confidence": prediction.get("confidence"),
         "guidance": prediction.get("guidance"),
+        "missing_fields": prediction.get("missing_fields") or [],
+        "important_missing_fields": prediction.get("important_missing_fields") or [],
     }
 
 
@@ -262,6 +266,12 @@ def create_agent_tools(
         limit_error = _begin_tool_call(context)
         if limit_error is not None:
             return limit_error
+        if context.recorded_prediction is not None:
+            return _tool_error(
+                "SCHEMA_VALIDATION_ERROR",
+                "The values were already confirmed and the prediction has run; "
+                "explain recorded_prediction.",
+            )
         if (
             context.initial_confirmation_status != "awaiting_confirmation"
             or not context.confirmation_summary_shown_at_start
@@ -289,7 +299,7 @@ def create_agent_tools(
         return {"ok": True, "confirmation_status": "confirmed"}
 
     async def predict_text() -> dict[str, Any]:
-        """Run the text model once, only for confirmed complete values."""
+        """Run the text model once, only for confirmed values; some may be missing."""
         limit_error = _begin_tool_call(context)
         if limit_error is not None:
             return limit_error
@@ -314,15 +324,16 @@ def create_agent_tools(
                     "SCHEMA_VALIDATION_ERROR",
                     "Confirm all collected values before requesting a prediction.",
                 )
-            missing = _missing_fields(stored_values)
-            if missing:
+            if not enough_values_to_predict(stored_values):
                 return _tool_error(
                     "SCHEMA_VALIDATION_ERROR",
-                    f"Prediction needs these fields: {', '.join(missing)}.",
+                    f"Prediction needs at least {MIN_VALUES_FOR_PREDICTION} of the "
+                    f"22 values. Still missing: {', '.join(_missing_fields(stored_values))}.",
                 )
 
             context.prediction_call_count += 1
-            features = {name: stored_values[name] for name in TEXT_FEATURE_NAMES}
+            # Missing values go to the model as None; its imputer fills them in.
+            features = {name: stored_values.get(name) for name in TEXT_FEATURE_NAMES}
             result = await context.prediction_service.predict_text(
                 text=None,
                 conversation_id=context.conversation_id,

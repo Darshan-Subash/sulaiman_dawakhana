@@ -127,7 +127,7 @@ class ChatService:
         )
         assistant_message_id = f"msg_{uuid4().hex}"
         created_at = utc_now()
-        await self.messages.insert(
+        saved = await self.messages.insert(
             {
                 "message_id": assistant_message_id,
                 "conversation_id": conversation_id,
@@ -138,6 +138,9 @@ class ChatService:
                 "created_at": created_at,
             }
         )
+        # The store may move the time to keep the reply after the question.
+        if isinstance(saved, dict) and saved.get("created_at"):
+            created_at = saved["created_at"]
         await self.conversations.touch(conversation_id, created_at)
         return {
             "conversation_id": conversation_id,
@@ -242,7 +245,7 @@ class ChatService:
         assistant_message_id = f"msg_{uuid4().hex}"
         created_at = utc_now()
         if self.messages:
-            await self.messages.insert(
+            saved = await self.messages.insert(
                 {
                     "message_id": assistant_message_id,
                     "conversation_id": conversation_id,
@@ -253,6 +256,9 @@ class ChatService:
                     "created_at": created_at,
                 }
             )
+            # The store may move the time to keep the reply after the question.
+            if isinstance(saved, dict) and saved.get("created_at"):
+                created_at = saved["created_at"]
         if self.conversations:
             await self.conversations.touch(conversation_id, created_at)
         return {

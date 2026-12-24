@@ -32,5 +32,8 @@ class AIModelRouter:
     def predict_text(self, features: dict) -> tuple[str, float]:
         return self.text_model.predict(features)
 
+    def important_text_features(self) -> set[str]:
+        return self.text_model.important_features()
+
     def predict_image(self, image: Image.Image) -> tuple[str, float]:
         return self.image_model.predict(image)
